@@ -17,7 +17,6 @@
  */
 
 import * as React from "react";
-import { toast } from "react-toastify";
 import NiceModal from "@ebay/nice-modal-react";
 import GlobalAppContext from "../utils/GlobalAppContext";
 import ReportUserModal from "./ReportUserModal";
@@ -27,67 +26,33 @@ type ReportUserButtonProps = {
   alreadyReported: boolean;
 };
 
-type ReportUserButtonState = {
-  reported: boolean;
-  error: boolean;
-};
+export default function ReportUserButton({
+  user,
+  alreadyReported,
+}: ReportUserButtonProps) {
+  const { APIService } = React.useContext(GlobalAppContext);
+  const [reportedUser, setReportedUser] = React.useState<string>();
+  const reported = alreadyReported || reportedUser === user.name;
 
-class ReportUserButton extends React.Component<
-  ReportUserButtonProps,
-  ReportUserButtonState
-> {
-  static contextType = GlobalAppContext;
-  declare context: React.ContextType<typeof GlobalAppContext>;
-  constructor(props: ReportUserButtonProps) {
-    super(props);
-    const reported = props.alreadyReported;
-    this.state = { reported, error: false };
-  }
-
-  handleSubmit = (optionalReason?: string) => {
-    const { APIService } = this.context;
-    const { user } = this.props;
-    APIService.reportUser(user.name, optionalReason)
-      .then(() => {
-        this.setState({
-          reported: true,
-        });
-      })
-      .catch((error: Error) => {
-        toast.error(error.message);
-        this.setState({
-          error: true,
-        });
-      });
+  const handleSubmit = async (optionalReason?: string) => {
+    await APIService.reportUser(user.name, optionalReason);
+    setReportedUser(user.name);
   };
 
-  render() {
-    const { reported, error } = this.state;
-    const { user } = this.props;
-    let buttonText: string;
-    if (error) {
-      buttonText = "Error! Try Again";
-    } else if (reported) {
-      buttonText = "Report Submitted";
-    } else {
-      buttonText = "Report User";
-    }
-    return (
-      <button
-        className="btn btn-danger"
-        style={{ float: "right" }}
-        onClick={() => {
-          NiceModal.show(ReportUserModal, {
-            onSubmit: this.handleSubmit,
-            reportedUserName: user.name,
-          });
-        }}
-        type="button"
-      >
-        {buttonText}
-      </button>
-    );
-  }
+  return (
+    <button
+      className="btn btn-danger"
+      style={{ float: "right" }}
+      onClick={() => {
+        NiceModal.show(ReportUserModal, {
+          onSubmit: handleSubmit,
+          reportedUserName: user.name,
+        });
+      }}
+      type="button"
+      disabled={reported}
+    >
+      {reported ? "Report Submitted" : "Report User"}
+    </button>
+  );
 }
-
-export default ReportUserButton;

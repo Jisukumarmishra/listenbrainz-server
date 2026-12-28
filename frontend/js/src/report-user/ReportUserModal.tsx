@@ -9,7 +9,7 @@ import buildAuthUrl from "../utils/auth";
 const { useCallback, useState, useContext } = React;
 
 type ReportUserModalProps = {
-  onSubmit: (optionalReason?: string) => void;
+  onSubmit: (optionalReason?: string) => Promise<void>;
   reportedUserName: string;
 };
 
@@ -18,8 +18,10 @@ export default NiceModal.create((props: ReportUserModalProps) => {
   const { currentUser } = useContext(GlobalAppContext);
   const { reportedUserName, onSubmit } = props;
   const [optionalReason, setOptionalReason] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string>();
   const submit = useCallback(
-    (event: React.SyntheticEvent) => {
+    async (event: React.SyntheticEvent) => {
       event.preventDefault();
       if (!currentUser?.auth_token) {
         // user is not logged in, redirect to login page and back here afterwards
@@ -32,22 +34,31 @@ export default NiceModal.create((props: ReportUserModalProps) => {
         );
         return;
       }
-      const optionalReasonTrimmed = optionalReason.trim();
-      setOptionalReason("");
-      onSubmit(optionalReasonTrimmed);
-      modal.hide();
+      setIsSubmitting(true);
+      setSubmitError(undefined);
+      try {
+        await onSubmit(optionalReason.trim());
+        modal.hide();
+      } catch (error) {
+        setSubmitError(
+          error.message || "Could not submit your report. Please try again."
+        );
+        setIsSubmitting(false);
+      }
     },
-    [currentUser?.auth_token, onSubmit, optionalReason]
+    [currentUser?.auth_token, modal, onSubmit, optionalReason]
   );
 
   return (
     <Modal
       {...bootstrapDialog(modal)}
+      backdrop={isSubmitting ? "static" : true}
+      keyboard={!isSubmitting}
       title="Report user"
       aria-labelledby="reportUserModalLabel"
       id="reportUserModal"
     >
-      <Modal.Header closeButton>
+      <Modal.Header closeButton={!isSubmitting}>
         <Modal.Title id="reportUserModalLabel">
           Report user {reportedUserName}
         </Modal.Title>
@@ -74,6 +85,7 @@ export default NiceModal.create((props: ReportUserModalProps) => {
             id="reason"
             placeholder="Tell us why you are reporting this user…"
             value={optionalReason}
+            disabled={isSubmitting}
             name="reason"
             onChange={(e) => setOptionalReason(e.target.value)}
             rows={4}
@@ -84,12 +96,18 @@ export default NiceModal.create((props: ReportUserModalProps) => {
           details will remain private and accessible only to the ListenBrainz
           team.
         </small>
+        {submitError && (
+          <div className="alert alert-danger mt-3" role="alert">
+            {submitError}
+          </div>
+        )}
       </Modal.Body>
       <Modal.Footer>
         <button
           type="button"
           className="btn btn-secondary"
           onClick={modal.hide}
+          disabled={isSubmitting}
         >
           Cancel
         </button>
@@ -97,9 +115,9 @@ export default NiceModal.create((props: ReportUserModalProps) => {
           type="submit"
           className="btn btn-primary"
           onClick={submit}
-          data-bs-dismiss="modal"
+          disabled={isSubmitting}
         >
-          Report user
+          {isSubmitting ? "Submitting…" : "Report user"}
         </button>
       </Modal.Footer>
     </Modal>
