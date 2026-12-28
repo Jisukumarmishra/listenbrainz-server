@@ -1,6 +1,6 @@
 import * as React from "react";
 import fetchMock from "jest-fetch-mock";
-import { render, screen } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import UserFeedback, {
   UserFeedbackProps,
@@ -9,6 +9,7 @@ import * as userFeedbackProps from "../../__mocks__/userFeedbackProps.json";
 import * as userFeedbackAPIResponse from "../../__mocks__/userFeedbackAPIResponse.json";
 import { ReactQueryWrapper } from "../../test-react-query";
 import { renderWithProviders } from "../../test-utils/rtl-test-utils";
+import APIService from "../../../src/utils/APIService";
 
 const { totalCount, user, feedback } = userFeedbackProps;
 
@@ -88,16 +89,99 @@ describe("UserFeedback", () => {
   });
 
   describe("getFeedbackItemsFromAPI", () => {
-    it("sets the state and updates browser history", async () => {
+    function renderFeedback(
+      initialProps: UserFeedbackProps = {
+        ...props,
+        feedback: typedFeedback.slice(0, 1),
+        totalCount: 26,
+      }
+    ) {
+      const api = new APIService("");
+      const getFeedback = jest.spyOn(api, "getFeedbackForUser");
       renderWithProviders(
-        <UserFeedback {...props} />,
-        {},
-        {
-          wrapper: ReactQueryWrapper,
-        }
+        <UserFeedback {...initialProps} />,
+        { APIService: api },
+        { wrapper: ReactQueryWrapper }
       );
+      return { getFeedback };
+    }
 
-      fetchMock.mockResponseOnce(JSON.stringify(userFeedbackAPIResponse));
+    it("ignores a late Hated response after switching back to Loved", async () => {
+      const { getFeedback } = renderFeedback();
+      let finishHated!: () => void;
+      const hated = new Promise<void>((resolve) => {
+        finishHated = resolve;
+      });
+      getFeedback
+        .mockImplementationOnce(async () => {
+          await hated;
+          return { feedback: [], total_count: 0 };
+        })
+        .mockResolvedValueOnce({
+          feedback: typedFeedback.slice(0, 2),
+          total_count: 26,
+        });
+
+      await userEventSession.click(
+        screen.getByRole("button", { name: /Hated/ })
+      );
+      await userEventSession.click(
+        screen.getByRole("button", { name: /Loved/ })
+      );
+      await waitFor(() =>
+        expect(screen.getAllByTestId("listen")).toHaveLength(2)
+      );
+      await act(async () => finishHated());
+
+      expect(screen.getAllByTestId("listen")).toHaveLength(2);
+      expect(screen.getByTitle("Load more…")).toBeEnabled();
+    });
+
+    it("keeps the previous filter and page when switching filters fails", async () => {
+      const { getFeedback } = renderFeedback();
+      getFeedback
+        .mockRejectedValueOnce(new Error("Request failed"))
+        .mockResolvedValueOnce({ feedback: [], total_count: 26 });
+
+      await userEventSession.click(
+        screen.getByRole("button", { name: /Hated/ })
+      );
+      expect(
+        screen.getByRole("button", { name: /Loved/, pressed: true })
+      ).toBeInTheDocument();
+      expect(screen.getAllByTestId("listen")).toHaveLength(1);
+      await userEventSession.click(screen.getByTitle("Load more…"));
+      expect(getFeedback).toHaveBeenLastCalledWith(user.name, 25, 25, 1);
+    });
+
+    it("prevents overlapping page requests and ignores an obsolete page error", async () => {
+      const { getFeedback } = renderFeedback();
+      let failPage!: (error: Error) => void;
+      const page = new Promise<never>((_, reject) => {
+        failPage = reject;
+      });
+      getFeedback
+        .mockReturnValueOnce(page)
+        .mockResolvedValueOnce({ feedback: [], total_count: 0 });
+      const loadMore = screen.getByTitle("Load more…");
+      await userEventSession.click(loadMore);
+      expect(loadMore).toBeDisabled();
+      await userEventSession.click(loadMore);
+      expect(getFeedback).toHaveBeenCalledTimes(1);
+
+      await userEventSession.click(
+        screen.getByRole("button", { name: /Hated/ })
+      );
+      expect(
+        await screen.findByText("No hated tracks to show yet")
+      ).toBeInTheDocument();
+      await act(async () => failPage(new Error("Old page failed")));
+      expect(screen.queryByText(/Old page failed/)).not.toBeInTheDocument();
+    });
+
+    it("refreshes the list and page count when the active filter is clicked", async () => {
+      const { getFeedback } = renderFeedback(props);
+      getFeedback.mockResolvedValueOnce(userFeedbackAPIResponse);
 
       // Initially set to 1 page (15 listens), after API response should be 2 pages
       const loadMoreButton = await screen.findByTitle("Load more…");

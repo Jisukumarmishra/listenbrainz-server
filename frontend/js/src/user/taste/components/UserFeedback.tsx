@@ -21,10 +21,9 @@ export type UserFeedbackProps = {
 
 export interface UserFeedbackState {
   feedback: Array<FeedbackResponseWithTrackMetadata>;
-  loading: boolean;
+  pendingScore?: ListenFeedBack;
   noMoreFeedback: boolean;
   page: number;
-  maxPage: number;
   selectedFeedbackScore: ListenFeedBack;
 }
 
@@ -44,38 +43,42 @@ export default class UserFeedback extends React.Component<
 
   declare context: React.ContextType<typeof GlobalAppContext>;
   private DEFAULT_ITEMS_PER_PAGE = 25;
+  private feedbackRequestId = 0;
 
   constructor(props: UserFeedbackProps) {
     super(props);
     const { totalCount, feedback } = props;
     const maxPage = Math.ceil(totalCount / this.DEFAULT_ITEMS_PER_PAGE);
     this.state = {
-      maxPage,
       page: 1,
       feedback: feedback?.slice(0, this.DEFAULT_ITEMS_PER_PAGE) || [],
-      loading: false,
       selectedFeedbackScore: feedback?.[0]?.score ?? 1,
       noMoreFeedback: maxPage <= 1,
     };
   }
 
-  handleLoadMore = async (event?: React.MouseEvent) => {
-    const { page, maxPage } = this.state;
-    if (page >= maxPage) {
+  handleLoadMore = async () => {
+    const {
+      page,
+      noMoreFeedback,
+      pendingScore,
+      selectedFeedbackScore,
+    } = this.state;
+    if (pendingScore !== undefined || noMoreFeedback) {
       return;
     }
 
-    await this.getFeedbackItemsFromAPI(page + 1);
+    await this.getFeedbackItemsFromAPI(page + 1, selectedFeedbackScore);
   };
 
-  getFeedbackItemsFromAPI = async (
-    page: number,
-    replaceFeebackArray: boolean = false
-  ) => {
+  getFeedbackItemsFromAPI = async (page: number, score: ListenFeedBack) => {
     const { user } = this.props;
     const { APIService } = this.context;
-    const { selectedFeedbackScore, feedback } = this.state;
-    this.setState({ loading: true });
+    const { feedback } = this.state;
+    // A filter change can supersede a previous filter or "Load more" request.
+    this.feedbackRequestId += 1;
+    const requestId = this.feedbackRequestId;
+    this.setState({ pendingScore: score });
 
     try {
       const offset = (page - 1) * this.DEFAULT_ITEMS_PER_PAGE;
@@ -84,31 +87,28 @@ export default class UserFeedback extends React.Component<
         user.name,
         offset,
         count,
-        selectedFeedbackScore
+        score
       );
 
-      if (!feedbackResponse?.feedback?.length) {
-        // No pins were fetched
-        this.setState({
-          loading: false,
-          feedback: replaceFeebackArray ? [] : feedback,
-          noMoreFeedback: true,
-        });
+      if (requestId !== this.feedbackRequestId) {
         return;
       }
 
-      const totalCount = parseInt(feedbackResponse.total_count, 10);
+      const items = feedbackResponse?.feedback ?? [];
+      const totalCount = parseInt(feedbackResponse?.total_count ?? "0", 10);
       const newMaxPage = Math.ceil(totalCount / this.DEFAULT_ITEMS_PER_PAGE);
       this.setState({
-        loading: false,
+        pendingScore: undefined,
+        selectedFeedbackScore: score,
         page,
-        maxPage: newMaxPage,
-        noMoreFeedback: page >= newMaxPage,
-        feedback: replaceFeebackArray
-          ? feedbackResponse.feedback
-          : feedback.concat(feedbackResponse.feedback),
+        noMoreFeedback: !items.length || page >= newMaxPage,
+        feedback: page === 1 ? items : feedback.concat(items),
       });
     } catch (error) {
+      if (requestId !== this.feedbackRequestId) {
+        return;
+      }
+      this.setState({ pendingScore: undefined });
       toast.warn(
         <ToastMsg
           title="We could not load love/hate feedback"
@@ -126,28 +126,19 @@ export default class UserFeedback extends React.Component<
         />,
         { toastId: "load-feedback-error" }
       );
-      this.setState({ loading: false });
     }
-  };
-
-  changeSelectedFeedback = (newFeedbackLevel: ListenFeedBack) => {
-    this.setState(
-      { selectedFeedbackScore: newFeedbackLevel },
-      this.getFeedbackItemsFromAPI.bind(this, 1, true)
-    );
   };
 
   render() {
     const {
       feedback,
-      loading,
-      maxPage,
-      page,
+      pendingScore,
+      noMoreFeedback,
       selectedFeedbackScore,
     } = this.state;
-    const { user } = this.props;
-    const { APIService, currentUser } = this.context;
-    const { noMoreFeedback } = this.state;
+    const loading = pendingScore !== undefined;
+    const activeScore = pendingScore ?? selectedFeedbackScore;
+    const switchingFilter = activeScore !== selectedFeedbackScore;
     const listensFromFeedback: BaseListenFormat[] = feedback
       // remove feedback items for which track metadata wasn't found. this usually means bad
       // msid or mbid data was submitted by the user.
@@ -160,21 +151,26 @@ export default class UserFeedback extends React.Component<
       <div>
         <div className="listen-header pills">
           <Pill
-            active={selectedFeedbackScore === 1}
+            active={activeScore === 1}
+            aria-pressed={activeScore === 1}
             type="secondary"
-            onClick={() => this.changeSelectedFeedback(1)}
+            onClick={() => this.getFeedbackItemsFromAPI(1, 1)}
           >
             <FontAwesomeIcon icon={faHeart as IconProp} /> Loved
           </Pill>
           <Pill
-            active={selectedFeedbackScore === -1}
+            active={activeScore === -1}
+            aria-pressed={activeScore === -1}
             type="secondary"
-            onClick={() => this.changeSelectedFeedback(-1)}
+            onClick={() => this.getFeedbackItemsFromAPI(1, -1)}
           >
             <FontAwesomeIcon icon={faHeartCrack as IconProp} /> Hated
           </Pill>
         </div>
-        {!feedback.length && (
+        {(switchingFilter || !feedback.length) && loading && (
+          <Loader isLoading />
+        )}
+        {!loading && !feedback.length && (
           <div className="lead text-center">
             <p>
               No {selectedFeedbackScore === 1 ? "loved" : "hated"} tracks to
@@ -182,7 +178,7 @@ export default class UserFeedback extends React.Component<
             </p>
           </div>
         )}
-        {feedback.length > 0 && (
+        {!switchingFilter && feedback.length > 0 && (
           <div>
             <div
               style={{
@@ -217,7 +213,7 @@ export default class UserFeedback extends React.Component<
               className={`mt-4 btn w-100 ${
                 noMoreFeedback ? "btn-secondary" : "btn-info"
               }`}
-              disabled={noMoreFeedback}
+              disabled={loading || noMoreFeedback}
               type="button"
               onClick={this.handleLoadMore}
               title="Load more…"
