@@ -14,6 +14,7 @@ export default NiceModal.create(() => {
 
   const [fileError, setFileError] = React.useState<string | null>(null);
   const [fileContent, setFileContent] = React.useState<JSPFObject | null>(null);
+  const pendingReader = React.useRef<FileReader | null>(null);
 
   const createPlaylist = React.useCallback(async (): Promise<
     JSPFPlaylist | undefined
@@ -78,10 +79,11 @@ export default NiceModal.create(() => {
     }
   }, [currentUser, fileContent, APIService]);
 
-  const checkFileContent = (selectedFile: File | undefined): void => {
+  const checkFileContent = (selectedFile: File): void => {
     // Checks if the file is a valid JSON file
     // Note: This function does not check if the file is a valid JSPF file
     const reader = new FileReader();
+    pendingReader.current = reader;
 
     reader.onload = (e: ProgressEvent<FileReader>): void => {
       try {
@@ -92,9 +94,13 @@ export default NiceModal.create(() => {
         setFileError("Error parsing JSON: Please select a valid JSON file.");
       }
     };
-    if (selectedFile) {
-      reader.readAsText(selectedFile);
-    }
+    reader.onerror = () => {
+      setFileError("Could not read the selected file. Please try again.");
+    };
+    reader.onloadend = () => {
+      pendingReader.current = null;
+    };
+    reader.readAsText(selectedFile);
   };
 
   const handleFileChange = (
@@ -102,7 +108,9 @@ export default NiceModal.create(() => {
   ): void => {
     const selectedFile = event.target.files?.[0];
 
-    // Clear previous error when a new file is selected
+    // A previous read must not re-enable Import for a different selection.
+    pendingReader.current?.abort();
+    setFileContent(null);
     setFileError(null);
 
     // Check if the file has a valid extension
