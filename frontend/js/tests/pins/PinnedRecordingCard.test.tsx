@@ -89,10 +89,9 @@ describe("PinnedRecordingCard", () => {
     setupComponent();
 
     // Check for the presence of the main component class
-    const cardElement = screen
-      .getByText(/I LOVE/)
-      .closest(".pinned-recording-card");
-    expect(cardElement).toBeInTheDocument();
+    const cardElement = screen.getByTestId("listen");
+    expect(cardElement).toHaveClass("pinned-recording-card");
+    expect(screen.getByText(/I LOVE/)).toBeInTheDocument();
     expect(
       screen.getByText(pinnedRecording.track_metadata.track_name)
     ).toBeInTheDocument();
@@ -104,54 +103,46 @@ describe("PinnedRecordingCard", () => {
   describe("determineIfCurrentlyPinned", () => {
     it("renders as currently pinned when pinned_until > now", () => {
       setupComponent();
-      const cardElement = screen
-        .getByText(/I LOVE/)
-        .closest(".pinned-recording-card");
+      const cardElement = screen.getByTestId("listen");
       expect(cardElement).toHaveClass("currently-pinned");
     });
 
     it("renders as not currently pinned when pinned_until < now", () => {
       setupComponent({ pinnedRecording: expiredPinnedRecording });
-      const cardElement = screen
-        .getByText(/I LOVE/)
-        .closest(".pinned-recording-card");
+      const cardElement = screen.getByTestId("listen");
       expect(cardElement).not.toHaveClass("currently-pinned");
     });
   });
 
   describe("unpinRecording", () => {
-    let unpinRecordingSpy = jest
+    const unpinRecordingSpy = jest
       .spyOn(globalProps.APIService, "unpinRecording")
       .mockImplementation(() => Promise.resolve(200));
 
     it("calls API and updates currentlyPinned class in DOM", async () => {
       const instance = await setupComponent();
 
-      const cardElement = screen
-        .getByText(/I LOVE/)
-        .closest(".pinned-recording-card");
+      const cardElement = screen.getByTestId("listen");
       // Initially pinned
       expect(cardElement).toHaveClass("currently-pinned");
 
       await instance.unpinRecording();
 
-      await waitFor(() => {
-        expect(unpinRecordingSpy).toHaveBeenCalledTimes(1);
-        expect(unpinRecordingSpy).toHaveBeenCalledWith(
-          globalProps.currentUser?.auth_token
-        );
-      });
+      expect(unpinRecordingSpy).toHaveBeenCalledTimes(1);
+      expect(unpinRecordingSpy).toHaveBeenCalledWith(
+        globalProps.currentUser?.auth_token
+      );
 
       // Verify DOM update reflects state change
-      expect(cardElement).not.toHaveClass("currently-pinned");
+      await waitFor(() =>
+        expect(cardElement).not.toHaveClass("currently-pinned")
+      );
     });
 
     it("does nothing if isCurrentUser is false", async () => {
       const instance = await setupComponent({ isCurrentUser: false });
 
-      const cardElement = screen
-        .getByText(/I LOVE/)
-        .closest(".pinned-recording-card");
+      const cardElement = screen.getByTestId("listen");
       // Should remain pinned
       expect(cardElement).toHaveClass("currently-pinned");
 
@@ -166,9 +157,7 @@ describe("PinnedRecordingCard", () => {
         currentUser: { auth_token: undefined, name: "test" },
       });
 
-      const cardElement = screen
-        .getByText(/I LOVE/)
-        .closest(".pinned-recording-card");
+      const cardElement = screen.getByTestId("listen");
       // Should remain pinned
       expect(cardElement).toHaveClass("currently-pinned");
 
@@ -184,9 +173,7 @@ describe("PinnedRecordingCard", () => {
       // Non-200 status
       unpinRecordingSpy.mockImplementation(() => Promise.resolve(201));
 
-      const cardElement = screen
-        .getByText(/I LOVE/)
-        .closest(".pinned-recording-card");
+      const cardElement = screen.getByTestId("listen");
       // Should remain pinned
       expect(cardElement).toHaveClass("currently-pinned");
 
@@ -211,18 +198,16 @@ describe("PinnedRecordingCard", () => {
 
       await instance.unpinRecording();
 
-      await waitFor(() => {
-        expect(instanceHandleErrorSpy).toHaveBeenCalledTimes(1);
-        expect(instanceHandleErrorSpy).toHaveBeenCalledWith(
-          error,
-          "Error while unpinning track"
-        );
-      });
+      expect(instanceHandleErrorSpy).toHaveBeenCalledTimes(1);
+      expect(instanceHandleErrorSpy).toHaveBeenCalledWith(
+        error,
+        "Error while unpinning track"
+      );
     });
   });
 
   describe("deletePin", () => {
-    let deletePinSpy = jest
+    const deletePinSpy = jest
       .spyOn(globalProps.APIService, "deletePin")
       .mockImplementation(() => Promise.resolve(200));
 
@@ -231,14 +216,9 @@ describe("PinnedRecordingCard", () => {
     });
 
     it("calls API and updates isDeleted and currentlyPinned classes in DOM", async () => {
-      // Use fake timers for setTimeout tests
-      jest.useFakeTimers();
-
       const instance = await setupComponent();
 
-      const cardElement = screen
-        .getByText(/I LOVE/)
-        .closest(".pinned-recording-card");
+      const cardElement = screen.getByTestId("listen");
       // Initially not deleted
       expect(cardElement).not.toHaveClass("deleted");
       // Initially pinned
@@ -246,40 +226,23 @@ describe("PinnedRecordingCard", () => {
 
       await instance.deletePin(pinnedRecording);
 
-      await waitFor(() => {
-        expect(deletePinSpy).toHaveBeenCalledTimes(1);
-        expect(deletePinSpy).toHaveBeenCalledWith(
-          globalProps.currentUser?.auth_token,
-          pinnedRecording.row_id
-        );
-      });
+      expect(deletePinSpy).toHaveBeenCalledTimes(1);
+      expect(deletePinSpy).toHaveBeenCalledWith(
+        globalProps.currentUser?.auth_token,
+        pinnedRecording.row_id
+      );
 
-      await waitFor(() => {
-        // Verify DOM updates
-        expect(cardElement).toHaveClass("deleted");
-        expect(cardElement).not.toHaveClass("currently-pinned");
-      });
+      await waitFor(() => expect(cardElement).toHaveClass("deleted"));
+      expect(cardElement).not.toHaveClass("currently-pinned");
 
-      // Advance timers for setTimeout related to removePinFromPinsList
-      jest.advanceTimersByTime(1000);
-
-      await waitFor(() => {
-        expect(props.removePinFromPinsList).toHaveBeenCalledTimes(1);
-        expect(props.removePinFromPinsList).toHaveBeenCalledWith(
-          props.pinnedRecording
-        );
-      });
-
-      // Restore real timers
-      jest.useRealTimers();
+      expect(props.removePinFromPinsList).toHaveBeenCalledTimes(1);
+      expect(props.removePinFromPinsList).toHaveBeenCalledWith(pinnedRecording);
     });
 
     it("does nothing if isCurrentUser is false", async () => {
       const instance = await setupComponent({ isCurrentUser: false });
 
-      const cardElement = screen
-        .getByText(/I LOVE/)
-        .closest(".pinned-recording-card");
+      const cardElement = screen.getByTestId("listen");
       // Should remain not deleted
       expect(cardElement).not.toHaveClass("deleted");
 
@@ -294,9 +257,7 @@ describe("PinnedRecordingCard", () => {
         currentUser: undefined,
       });
 
-      const cardElement = screen
-        .getByText(/I LOVE/)
-        .closest(".pinned-recording-card");
+      const cardElement = screen.getByTestId("listen");
       // Should remain not deleted
       expect(cardElement).not.toHaveClass("deleted");
 
@@ -312,9 +273,7 @@ describe("PinnedRecordingCard", () => {
       // Non-200 status
       deletePinSpy.mockImplementationOnce(() => Promise.resolve(201));
 
-      const cardElement = screen
-        .getByText(/I LOVE/)
-        .closest(".pinned-recording-card");
+      const cardElement = screen.getByTestId("listen");
       // Should remain not deleted
       expect(cardElement).not.toHaveClass("deleted");
 
@@ -337,13 +296,11 @@ describe("PinnedRecordingCard", () => {
 
       await instance.deletePin(pinnedRecording);
 
-      await waitFor(() => {
-        expect(instanceHandleErrorSpy).toHaveBeenCalledTimes(1);
-        expect(instanceHandleErrorSpy).toHaveBeenCalledWith(
-          error,
-          "Error while deleting pin"
-        );
-      });
+      expect(instanceHandleErrorSpy).toHaveBeenCalledTimes(1);
+      expect(instanceHandleErrorSpy).toHaveBeenCalledWith(
+        error,
+        "Error while deleting pin"
+      );
     });
   });
 });

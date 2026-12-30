@@ -13,9 +13,9 @@ import { setAmbientQueueAtom } from "../../common/brainzplayer/BrainzPlayerAtoms
 
 export type UserTasteProps = {
   feedback?: Array<FeedbackResponseWithTrackMetadata>;
-  totalFeedbackCount: number;
+  feedback_count: number;
   pins: PinnedRecording[];
-  totalPinsCount: number;
+  pin_count: number;
   user: ListenBrainzUser;
 };
 
@@ -26,13 +26,7 @@ export default class UserTaste extends React.Component<UserTasteProps> {
   declare context: React.ContextType<typeof GlobalAppContext>;
 
   render() {
-    const {
-      feedback,
-      user,
-      totalFeedbackCount,
-      pins,
-      totalPinsCount,
-    } = this.props;
+    const { feedback, user, feedback_count, pins, pin_count } = this.props;
     const { currentUser } = this.context;
     return (
       <div role="main">
@@ -45,12 +39,12 @@ export default class UserTaste extends React.Component<UserTasteProps> {
           <div className="col-md-7">
             <UserFeedback
               feedback={feedback}
-              totalCount={totalFeedbackCount}
+              totalCount={feedback_count}
               user={user}
             />
           </div>
           <div className="col-md-5">
-            <UserPins user={user} pins={pins} totalCount={totalPinsCount} />
+            <UserPins user={user} pins={pins} totalCount={pin_count} />
           </div>
         </div>
       </div>

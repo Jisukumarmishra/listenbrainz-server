@@ -1,6 +1,5 @@
 /* eslint-disable jsx-a11y/anchor-is-valid */
 
-import { createRoot } from "react-dom/client";
 import * as React from "react";
 
 import * as _ from "lodash";
@@ -10,11 +9,6 @@ import { Link } from "react-router";
 import GlobalAppContext from "../../../utils/GlobalAppContext";
 import Loader from "../../../components/Loader";
 import PinnedRecordingCard from "../../components/PinnedRecordingCard";
-import {
-  getListenablePin,
-  getRecordingMBID,
-  getRecordingMSID,
-} from "../../../utils/utils";
 import { ToastMsg } from "../../../notifications/Notifications";
 
 export type UserPinsProps = {
@@ -26,8 +20,7 @@ export type UserPinsProps = {
 
 export type UserPinsState = {
   pins: PinnedRecording[];
-  page: number;
-  maxPage: number;
+  offset: number;
   loading: boolean;
   noMorePins: boolean;
 };
@@ -43,57 +36,43 @@ export default class UserPins extends React.Component<
 
   constructor(props: UserPinsProps) {
     super(props);
-    const { totalCount } = this.props;
-    const maxPage = Math.ceil(totalCount / this.DEFAULT_PINS_PER_PAGE);
+    const { pins = [], totalCount } = props;
     this.state = {
-      maxPage,
-      page: 1,
-      pins: props.pins || [],
+      pins,
+      offset: pins.length,
       loading: false,
-      noMorePins: maxPage <= 1,
+      noMorePins: pins.length >= totalCount,
     };
   }
 
-  handleLoadMore = async (event?: React.MouseEvent) => {
-    const { page, maxPage } = this.state;
-    if (page >= maxPage) {
+  handleLoadMore = async () => {
+    const { offset, loading, noMorePins } = this.state;
+    if (loading || noMorePins) {
       return;
     }
 
-    await this.getPinsFromAPI(page + 1);
-  };
-
-  getPinsFromAPI = async (page: number, replacePinsArray: boolean = false) => {
     const { user } = this.props;
     const { APIService } = this.context;
-    const { pins } = this.state;
     this.setState({ loading: true });
 
     try {
-      const offset = (page - 1) * this.DEFAULT_PINS_PER_PAGE;
-      const count = this.DEFAULT_PINS_PER_PAGE;
-      const newPins = await APIService.getPinsForUser(user.name, offset, count);
-
-      if (!newPins.pinned_recordings.length) {
-        // No pins were fetched
-        this.setState({
-          loading: false,
-          pins: replacePinsArray ? [] : pins,
-          noMorePins: true,
-        });
-        return;
-      }
-
-      const totalCount = parseInt(newPins.total_count, 10);
-      const newMaxPage = Math.ceil(totalCount / this.DEFAULT_PINS_PER_PAGE);
-      this.setState({
-        loading: false,
-        page,
-        maxPage: newMaxPage,
-        pins: replacePinsArray
-          ? newPins.pinned_recordings
-          : pins.concat(newPins.pinned_recordings),
-        noMorePins: page >= newMaxPage,
+      const response = await APIService.getPinsForUser(
+        user.name,
+        offset,
+        this.DEFAULT_PINS_PER_PAGE
+      );
+      const newPins = response.pinned_recordings;
+      const nextOffset = offset + newPins.length;
+      this.setState((state) => {
+        // A pin was deleted while this page was loading. Its offset is stale.
+        if (state.offset !== offset) {
+          return null;
+        }
+        return {
+          pins: state.pins.concat(newPins),
+          offset: nextOffset,
+          noMorePins: !newPins.length || nextOffset >= response.total_count,
+        };
       });
     } catch (error) {
       toast.warn(
@@ -112,26 +91,25 @@ export default class UserPins extends React.Component<
         />,
         { toastId: "load-pins-error" }
       );
+    } finally {
       this.setState({ loading: false });
     }
   };
 
   removePinFromPinsList = (pin: PinnedRecording) => {
-    const { pins } = this.state;
-    const index = pins.indexOf(pin);
-
-    pins.splice(index, 1);
-    this.setState({ pins });
+    // The server has already removed the pin, but its card is still animating.
+    this.setState(({ offset }) => ({ offset: offset - 1 }));
+    setTimeout(() => {
+      this.setState(({ pins }) => ({
+        pins: pins.filter((item) => item.row_id !== pin.row_id),
+      }));
+    }, 1000);
   };
 
   render() {
     const { user, profileUrl } = this.props;
     const { pins, loading, noMorePins } = this.state;
     const { currentUser } = this.context;
-
-    const pinsAsListens = pins.map((pin) => {
-      return getListenablePin(pin);
-    });
 
     return (
       <div>
@@ -144,7 +122,7 @@ export default class UserPins extends React.Component<
           </h3>
         </div>
 
-        {pins.length === 0 && (
+        {pins.length === 0 && noMorePins && (
           <>
             <div className="lead text-center">No pins yet</div>
 
@@ -160,7 +138,7 @@ export default class UserPins extends React.Component<
           </>
         )}
 
-        {pins.length > 0 && (
+        {(pins.length > 0 || !noMorePins) && (
           <div>
             <div
               style={{
@@ -177,10 +155,10 @@ export default class UserPins extends React.Component<
               data-testid="pinned-recordings"
               style={{ opacity: loading ? "0.4" : "1" }}
             >
-              {pins?.map((pin, index) => {
+              {pins.map((pin) => {
                 return (
                   <PinnedRecordingCard
-                    key={pin.created}
+                    key={pin.row_id}
                     pinnedRecording={pin}
                     isCurrentUser={currentUser?.name === user?.name}
                     removePinFromPinsList={this.removePinFromPinsList}
@@ -191,7 +169,7 @@ export default class UserPins extends React.Component<
                 className={`mt-4 btn w-100 ${
                   noMorePins ? "btn-secondary" : "btn-info"
                 }`}
-                disabled={noMorePins}
+                disabled={loading || noMorePins}
                 type="button"
                 onClick={this.handleLoadMore}
                 title="Load more…"

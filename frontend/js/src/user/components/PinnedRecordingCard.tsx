@@ -108,13 +108,8 @@ export default class PinnedRecordingCard extends React.Component<
           pin.row_id
         );
         if (status === 200) {
-          this.setState({ currentlyPinned: false });
-          this.setState({ isDeleted: true });
-
-          // wait for the animation to finish
-          setTimeout(function removeListen() {
-            removePinFromPinsList(pin);
-          }, 1000);
+          this.setState({ currentlyPinned: false, isDeleted: true });
+          removePinFromPinsList(pin);
         }
       } catch (error) {
         this.handleError(error, "Error while deleting pin");

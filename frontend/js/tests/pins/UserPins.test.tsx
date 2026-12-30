@@ -1,4 +1,6 @@
 import * as React from "react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import GlobalAppContext, {
   GlobalAppContextT,
 } from "../../src/utils/GlobalAppContext";
@@ -9,13 +11,6 @@ import UserPins, {
 } from "../../src/user/taste/components/UserPins";
 import RecordingFeedbackManager from "../../src/utils/RecordingFeedbackManager";
 import { ReactQueryWrapper } from "../test-react-query";
-import {
-  render,
-  screen,
-  waitForElementToBeRemoved,
-  within,
-} from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { textContentMatcher } from "../test-utils/rtl-test-utils";
 
 const user = userEvent.setup();
@@ -75,7 +70,9 @@ describe("UserPins", () => {
     expect(screen.getByTestId("pinned-recordings")).toBeInTheDocument();
     expect(screen.getByText("All the Way Down")).toBeInTheDocument();
     expect(screen.getByText("Kelela")).toBeInTheDocument();
-    expect(screen.getByText(textContentMatcher("Your Pins")));
+    expect(
+      screen.getByText(textContentMatcher("Your Pins"))
+    ).toBeInTheDocument();
   });
 
   it("renders the correct number of pinned recordings", () => {
@@ -87,7 +84,7 @@ describe("UserPins", () => {
 
   describe("handleLoadMore", () => {
     describe("handleClickOlder", () => {
-      it("does nothing if page >= maxPage", async () => {
+      it("does nothing when all pins are loaded", async () => {
         const getPinsForUserSpy = jest.spyOn(
           defaultContext.APIService,
           "getPinsForUser"
@@ -134,12 +131,17 @@ describe("UserPins", () => {
   });
 
   describe("removePinFromPinsList", () => {
-    it("updates the listens state after removing particular pin", async () => {
+    it("loads the next pin without skipping a row after a deletion", async () => {
       const deletePinSpy = jest
         .spyOn(defaultContext.APIService, "deletePin")
         .mockResolvedValue(200);
 
-      renderComponent();
+      const getPins = jest
+        .spyOn(defaultContext.APIService, "getPinsForUser")
+        .mockClear()
+        .mockResolvedValue({ ...APIPinsPageTwo, total_count: 25, offset: 24 });
+      const pins = [...defaultProps.pins];
+      renderComponent({ pins, totalCount: 26 });
 
       const pinnedRecordings = screen.getAllByTestId("listen");
       expect(pinnedRecordings).toHaveLength(25);
@@ -151,8 +153,52 @@ describe("UserPins", () => {
       await user.click(button);
       // Called with currentUser.auth_token and pin.row_id
       expect(deletePinSpy).toHaveBeenCalledWith("fnord", 100);
-      // Wait for removePinFromPinsList to be called after a 1s setTimeout
-      waitForElementToBeRemoved(pinnedRecordings[0]);
+      // The offset must already be correct during the exit animation.
+      await user.click(screen.getByTitle("Load more…"));
+      expect(getPins).toHaveBeenCalledWith("jdaok", 24, 25);
+      await waitFor(() => expect(pinnedRecordings[0]).not.toBeInTheDocument(), {
+        timeout: 3000,
+      });
+      expect(screen.getByText("Ne Plus Ultra")).toBeInTheDocument();
+      expect(screen.getAllByTestId("listen")).toHaveLength(25);
+      expect(screen.getByTitle("Load more…")).toBeDisabled();
+      expect(pins).toHaveLength(25);
+    });
+
+    it("discards a page requested before a deletion and allows a retry", async () => {
+      const api = new APIService("foo");
+      jest.spyOn(api, "deletePin").mockResolvedValue(200);
+      let finish!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      const getPins = jest
+        .spyOn(api, "getPinsForUser")
+        .mockImplementationOnce(async () => {
+          await pending;
+          return { pinned_recordings: [], total_count: 1 };
+        })
+        .mockResolvedValueOnce({
+          ...APIPinsPageTwo,
+          offset: 0,
+          total_count: 1,
+        });
+
+      renderComponent(
+        { pins: defaultProps.pins.slice(0, 1), totalCount: 2 },
+        { APIService: api }
+      );
+      const loadMore = screen.getByTitle("Load more…");
+      await user.click(loadMore);
+      expect(loadMore).toBeDisabled();
+      await user.click(screen.getByTitle("Delete Pin"));
+      await act(async () => finish());
+      expect(loadMore).toBeEnabled();
+
+      await user.click(loadMore);
+      expect(getPins).toHaveBeenLastCalledWith("jdaok", 0, 25);
+      expect(screen.getByText("Ne Plus Ultra")).toBeInTheDocument();
+      expect(loadMore).toBeDisabled();
     });
   });
 });
